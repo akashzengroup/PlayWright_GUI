@@ -79,6 +79,7 @@ class ExcelReport:
         request_body=None,
         response_body=None,
         status=None,
+        page_name=None,
         **kwargs
     ):
         # Store the object exactly as received by the logger.
@@ -97,6 +98,7 @@ class ExcelReport:
                 else {}
             ),
             "status": status or "",
+            "page_name": page_name or "Unknown Page",
         })
 
         print(
@@ -755,10 +757,12 @@ class ExcelReport:
 
     def create_api_details_sheet(
         self,
-        workbook
+        workbook,
+        sheet_name="API Details",
+        page_filter=None
     ):
         sheet = workbook.create_sheet(
-            "API Details"
+            sheet_name
         )
 
         headers = [
@@ -792,6 +796,9 @@ class ExcelReport:
         row = 2
 
         for api_result in self.api_results:
+
+            if page_filter is not None and api_result.get("page_name") != page_filter:
+                continue
 
             api_rows = (
                 self.get_api_response_rows(
@@ -888,6 +895,23 @@ class ExcelReport:
 
         return sheet
 
+    def make_excel_sheet_name(self, page_name, used_names):
+        """Return a valid, unique Excel worksheet name (max 31 chars)."""
+        import re
+
+        name = re.sub(r"[\\/:*?\[\]]", " ", str(page_name or "Unknown Page"))
+        name = " ".join(name.split()).strip() or "Unknown Page"
+        base = name[:31]
+
+        candidate = base
+        counter = 2
+        while candidate in used_names:
+            suffix = f" ({counter})"
+            candidate = f"{base[:31-len(suffix)]}{suffix}"
+            counter += 1
+
+        return candidate
+
     # ==============================================================
     # BORDERS
     # ==============================================================
@@ -932,9 +956,34 @@ class ExcelReport:
             workbook
         )
 
+        # Keep the existing API Details sheet unchanged in content.
         self.create_api_details_sheet(
-            workbook
+            workbook,
+            sheet_name="API Details"
         )
+
+        # Create one additional sheet for each page captured by APILogger.
+        # The page sheets use the exact same columns, interface handling,
+        # complete JSON preservation, and formatting as API Details.
+        page_names = []
+        seen_pages = set()
+        for api_result in self.api_results:
+            page_name = str(api_result.get("page_name") or "Unknown Page").strip()
+            if not page_name:
+                page_name = "Unknown Page"
+            if page_name not in seen_pages:
+                seen_pages.add(page_name)
+                page_names.append(page_name)
+
+        used_sheet_names = {"Test Summary", "API Details"}
+        for page_name in page_names:
+            sheet_name = self.make_excel_sheet_name(page_name, used_sheet_names)
+            used_sheet_names.add(sheet_name)
+            self.create_api_details_sheet(
+                workbook,
+                sheet_name=sheet_name,
+                page_filter=page_name
+            )
 
         reports_dir = (
             Path(__file__).resolve().parents[2]
@@ -1000,7 +1049,7 @@ class ExcelReport:
         )
         print(
             "Sheets      : "
-            "Test Summary, API Details"
+            "Test Summary, API Details + Page-wise API sheets"
         )
         print(
             "=" * 80

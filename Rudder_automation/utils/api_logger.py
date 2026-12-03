@@ -63,6 +63,7 @@ class APILogger:
                             "client_message_id": client_message_id,
                             "request_body": request_body,
                             "test_id": self.current_test_id,
+                            "page_name": self.get_current_page_name(page),
                         }
 
                         self.api_count += 1
@@ -171,6 +172,7 @@ class APILogger:
                                 ),
                                 response_body=response_body,
                                 status=status,
+                                page_name=request_record.get("page_name") if request_record else self.get_current_page_name(page),
                             )
 
                 except Exception as exc:
@@ -180,6 +182,50 @@ class APILogger:
             websocket.on("framereceived", on_frame_received)
 
         page.on("websocket", on_websocket)
+
+    # -------------------------------------------------------------------------
+    # CURRENT PAGE DETECTION
+    # -------------------------------------------------------------------------
+
+    def get_current_page_name(self, page):
+        """
+        Detect the currently visible Rudder switch page without changing
+        the existing API capture flow.
+        """
+        try:
+            # Prefer the active/selected navigation item.
+            texts = page.locator(
+                "a.active, li.active a, .nav-link.active, [aria-current='page']"
+            ).all_inner_texts()
+            for text in texts:
+                value = " ".join(str(text).split()).strip()
+                if value and value.lower() not in {"home", "dashboard"}:
+                    return value
+        except Exception:
+            pass
+
+        try:
+            # Switch pages commonly expose their page name as a heading.
+            texts = page.locator("h1, h2, h3").all_inner_texts()
+            for text in texts:
+                value = " ".join(str(text).split()).strip()
+                if value:
+                    return value
+        except Exception:
+            pass
+
+        try:
+            from urllib.parse import urlparse
+            path = urlparse(page.url).path
+            parts = [part for part in path.split("/") if part]
+            if parts:
+                value = parts[-1].replace("_", " ").replace("-", " ").strip()
+                if value and not value.isdigit():
+                    return value.title()
+        except Exception:
+            pass
+
+        return "Unknown Page"
 
     # -------------------------------------------------------------------------
     # SOCKET.IO / WEBSOCKET PARSING
